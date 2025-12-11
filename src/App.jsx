@@ -157,21 +157,46 @@ export default function App() {
   const getYoutubeSearchLink = (query) => `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
   const calculateTotalExpenses = () => currentReceipts.reduce((acc, curr) => acc + curr.amount, 0).toFixed(2);
 
-  // --- Gemini API Helpers (Simulated) ---
+  // --- Mock Gemini AI Helpers (Smart Simulation) ---
   const callGeminiText = async (prompt) => {
     // Simulated Response for Guide Generation
     await new Promise(r => setTimeout(r, 1500)); // Fake latency
-    return JSON.stringify({
-      tools: ["Adjustable Wrench", "Screwdriver", "Towel"],
-      youtubeQuery: "how to repair leaky faucet diy",
-      steps: [
-        "Turn off the water supply valve beneath the sink.",
-        "Use the screwdriver to remove the handle cap and screw.",
-        "Remove the handle and use the wrench to loosen the packing nut.",
-        "Replace the washer or tighten the packing nut.",
-        "Reassemble and turn water back on to test."
-      ]
-    });
+    
+    // Check what the prompt is asking for to return the correct "Fake" JSON structure
+    if (prompt.includes("Generate 2 tasks")) {
+        // Return a LIST for task generation
+        return JSON.stringify([
+            {
+                title: "Check Filters & Ducts",
+                dueDateOffsetMonths: 3,
+                assignedTo: "tenant",
+                difficulty: "Medium",
+                cost: "$0",
+                steps: ["Visual inspection", "Wipe down exterior"]
+            },
+            {
+                title: "Annual Service",
+                dueDateOffsetMonths: 12,
+                assignedTo: "owner",
+                difficulty: "Hard",
+                cost: "$150",
+                steps: ["Check refrigerant", "Inspect electrical", "Clean coils"]
+            }
+        ]);
+    } else {
+        // Return an OBJECT for DIY Guide generation
+        return JSON.stringify({
+            tools: ["Adjustable Wrench", "Screwdriver", "Towel"],
+            youtubeQuery: "how to repair leaky faucet diy",
+            steps: [
+                "Turn off the water supply valve beneath the sink.",
+                "Use the screwdriver to remove the handle cap and screw.",
+                "Remove the handle and use the wrench to loosen the packing nut.",
+                "Replace the washer or tighten the packing nut.",
+                "Reassemble and turn water back on to test."
+            ]
+        });
+    }
   };
   const callGeminiVision = async (prompt, base64Image) => { return null; };
 
@@ -211,6 +236,64 @@ export default function App() {
               setIsAnalyzingImage(false);
           }, 1500);
       }
+  };
+
+  const handleAddAsset = async (e) => {
+    e.preventDefault();
+    const assetId = Date.now();
+    const asset = { ...newAsset, id: assetId, propertyId: currentPropertyId, documents: [] };
+    
+    // Add asset immediately
+    setAssets([...assets, asset]);
+    setShowAddModal(false); // Close modal immediately
+
+    // Check if user wants AI generation (simulated here by just calling it if brand is present)
+    if (newAsset.brand || newAsset.name) {
+      setIsGenerating(true);
+      
+      const prompt = `Generate 2 tasks for ${asset.brand} ${asset.name}`;
+      const aiResponse = await callGeminiText(prompt);
+      
+      if (aiResponse) {
+        try {
+          const cleanedJson = aiResponse.replace(/```json/g, '').replace(/```/g, '');
+          const newTasksData = JSON.parse(cleanedJson);
+          
+          if (Array.isArray(newTasksData)) {
+              const generatedTasks = newTasksData.map((t, idx) => ({
+                id: Date.now() + idx,
+                assetId: assetId,
+                propertyId: currentPropertyId,
+                assignedTo: t.assignedTo || 'owner',
+                title: t.title,
+                dueDate: new Date(Date.now() + (t.dueDateOffsetMonths || 6) * 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+                status: 'pending',
+                type: 'maintenance',
+                diyInfo: {
+                  difficulty: t.difficulty,
+                  time: '30m',
+                  cost: t.cost,
+                  steps: t.steps,
+                  videoUrl: '#',
+                  partsLink: '#',
+                  tools: [],
+                  safety: []
+                },
+                proInfo: { avgCost: '$150', contractors: [] },
+                comments: [],
+                completionPhoto: null
+              }));
+              setTasks(prev => [...prev, ...generatedTasks]);
+              triggerToast(`✨ Generated ${generatedTasks.length} maintenance tasks`);
+          }
+        } catch (err) {
+          console.error("Failed to parse AI tasks", err);
+        }
+      }
+      setIsGenerating(false);
+    }
+    
+    setNewAsset({ name: '', type: 'Appliance', brand: '', installDate: '' });
   };
 
   const handleAssignTask = (staffId) => {
@@ -325,10 +408,12 @@ export default function App() {
   return (
     <div className="flex h-screen bg-slate-50 font-sans text-slate-900">
       <ToastNotification />
+      {/* Mobile Toggle */}
       <div className="md:hidden fixed top-4 left-4 z-40">
         <button onClick={() => setMobileMenuOpen(!mobileMenuOpen)} className="bg-slate-900 text-white p-2 rounded shadow-lg"><Menu size={20} /></button>
       </div>
 
+      {/* Sidebar */}
       <aside className={`fixed inset-y-0 left-0 z-30 w-64 bg-slate-900 transform transition-transform duration-300 ease-in-out md:relative md:translate-x-0 ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         <div className="bg-slate-900 text-white p-4 flex flex-col h-full">
           <div className="flex items-center gap-3 mb-6 px-2">
@@ -614,6 +699,47 @@ export default function App() {
                             })()}
                         </div>
                      )}
+
+                     {/* Tenant Delegation (Rental Only) */}
+                     {currentProperty.type === 'rental' && viewMode === 'owner' && (
+                        <div className="bg-indigo-50 border border-indigo-100 p-4 rounded-xl mb-4">
+                            <h3 className="font-bold text-indigo-900 flex items-center gap-2 mb-2"><User size={16}/> Tenant Delegation</h3>
+                            <p className="text-xs text-indigo-700 mb-3">Is this a simple fix? Send these instructions to the tenant.</p>
+                            {selectedTask.assignedTo === 'tenant' ? (
+                                <div className="text-center p-2 bg-indigo-100 rounded text-indigo-700 text-sm font-bold flex items-center justify-center gap-2"><CheckCircle size={14}/> Sent to Tenant</div>
+                            ) : (
+                                <button onClick={handleDelegateToTenant} className="w-full py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 flex items-center justify-center gap-2 transition-colors"><Send size={14}/> Send to Tenant</button>
+                            )}
+                        </div>
+                     )}
+
+                     {isEnterprise && viewMode === 'owner' && (
+                        <div className="bg-purple-50 border border-purple-100 p-4 rounded-xl">
+                           <h3 className="font-bold text-purple-900 flex items-center gap-2 mb-3"><Briefcase size={16}/> Dispatch</h3>
+                           <div className="flex gap-2">
+                              <select className="flex-1 border border-purple-200 rounded p-2 text-sm bg-white" onChange={(e) => handleAssignTask(e.target.value)} value={selectedTask.assignedTo.startsWith('staff') ? selectedTask.assignedTo.split('-')[1] : ''}>
+                                 <option value="">Select Staff...</option>
+                                 {staff.map(s => <option key={s.id} value={s.id}>{s.name} ({s.role})</option>)}
+                              </select>
+                           </div>
+                        </div>
+                     )}
+
+                     {/* Contractor Hiring Section (Owner View) */}
+                     {viewMode === 'owner' && (
+                        <div className="bg-orange-50 border border-orange-200 p-4 rounded-xl">
+                            <h3 className="font-bold text-orange-800 flex items-center gap-2 mb-3"><Truck size={16}/> Hire Contractor</h3>
+                            <p className="text-2xl font-bold text-slate-800 mb-3">{selectedTask.proInfo.avgCost}</p>
+                            <div className="space-y-2">
+                                {contractors.map(c => (
+                                    <div key={c.id} className="bg-white p-3 rounded border text-sm">
+                                        <div className="flex justify-between items-center mb-2"><span className="font-bold">{c.name}</span><span className="text-xs text-orange-600 flex items-center gap-1">★ {c.rating} <span className="text-slate-400">({c.jobs})</span></span></div>
+                                        {selectedTask.bidRequested === c.id ? (<div className="text-center text-xs text-green-600 font-bold bg-green-50 py-1 rounded">Request Sent</div>) : selectedTask.assignedTo === `contractor-${c.id}` ? (<div className="text-center text-xs text-white font-bold bg-green-600 py-1 rounded">Hired</div>) : (<button onClick={() => handleSendJobRequest(c.id)} className="w-full text-xs bg-orange-100 text-orange-700 font-bold py-1.5 rounded hover:bg-orange-200">Send Job Request</button>)}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                     )}
                   </div>
                </div>
             </div>
@@ -622,4 +748,3 @@ export default function App() {
     </div>
   );
 }
-
